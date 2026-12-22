@@ -1,0 +1,8 @@
+{
+    "source":  "openFDA drug label API (CC0 1.0; GMDN device content excluded, not used here)",
+    "query":  "openfda.product_type:\"HUMAN PRESCRIPTION DRUG\" AND _exists_:openfda.generic_name AND _exists_:indications_and_usage",
+    "sort":  "effective_time:desc",
+    "labels":  300,
+    "fetched_utc":  "2026-11-21T06:52:59Z",
+    "sha256":  "a40f1d6d5f20d6a435c1d1d606b37f2d52bd77a2c46d1e06f0f30dd2b91dac08"
+}

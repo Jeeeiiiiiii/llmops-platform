@@ -1,0 +1,22 @@
+# r4: gate demo. Same as r1 but its index was built before 4 labels were added (stale). Should be BLOCKED.
+release: r4
+generator:
+  model: qwen3:1.7b
+  digest: 8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7
+  seed: 7
+  temperature: 0.0
+embedding:
+  model: nomic-embed-text:latest
+  digest: 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f
+  query_prefix: 'search_query: '
+  document_prefix: 'search_document: '
+prompt:
+  file: prompts/grounded-answer-v1.txt
+index:
+  snapshot_sha256: 6612558baede66ff14189410e1299f681692fc02d04dd039d5350470de0f592f
+  chunk_size: 800
+  overlap: 100
+  snapshot_file: data/snapshot/labels-stale.jsonl
+retrieval:
+  top_k: 5
+  max_distance: 0.6

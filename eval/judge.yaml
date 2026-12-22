@@ -1,0 +1,6 @@
+# The LLM judge for the faithfulness metric. Pinned like a release: a different judge is a different gate.
+# Bias note: qwen3:4b is also the generator in release r2, so the judge may be lenient with r2.
+# A stronger or different-family judge is the fix at real scale; measured agreement with human
+# labels (eval/labels/) decides how much its verdicts count.
+model: qwen3:4b
+digest: 359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7

@@ -1,0 +1,21 @@
+# r1: first release. qwen3:1.7b on CPU, nomic-embed-text over the 150-label snapshot.
+release: r1
+generator:
+  model: qwen3:1.7b
+  digest: 8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7
+  seed: 7
+  temperature: 0.0
+embedding:
+  model: nomic-embed-text:latest
+  digest: 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f
+  query_prefix: 'search_query: '
+  document_prefix: 'search_document: '
+prompt:
+  file: prompts/grounded-answer-v1.txt
+index:
+  snapshot_sha256: b6284148258f4088fbcf821cafd87fc8c9df900706b57859a9b4e40c541b3d73
+  chunk_size: 800
+  overlap: 100
+retrieval:
+  top_k: 5
+  max_distance: 0.6

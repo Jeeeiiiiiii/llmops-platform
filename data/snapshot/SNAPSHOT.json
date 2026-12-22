@@ -1,0 +1,18 @@
+{
+  "source": "subset of labels-300.jsonl (openFDA drug label API, CC0 1.0)",
+  "parent_sha256": "a40f1d6d5f20d6a435c1d1d606b37f2d52bd77a2c46d1e06f0f30dd2b91dac08",
+  "labels": 150,
+  "required": [
+    "amiodarone hydrochloride",
+    "metformin hydrochloride",
+    "rosuvastatin calcium",
+    "amoxicillin",
+    "lisinopril",
+    "paroxetine hydrochloride",
+    "gabapentin",
+    "levothyroxine sodium"
+  ],
+  "selection": "required drugs, then the rest by sha256(set_id)",
+  "made_utc": "2026-11-26T13:23:51Z",
+  "sha256": "b6284148258f4088fbcf821cafd87fc8c9df900706b57859a9b4e40c541b3d73"
+}

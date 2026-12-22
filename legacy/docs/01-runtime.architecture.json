@@ -1,0 +1,446 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LLMOps Runtime",
+    "output": "01-runtime.html",
+    "animation": "trace",
+    "repository": {
+      "url": "https://github.com/Jeeeiiiiiii/llmops-platform",
+      "revision": "5f92799fb11b2cda4e9735ced7e70c79651686e6"
+    },
+    "quality_profile": "showcase",
+    "viewBox": [
+      1360,
+      700
+    ],
+    "views": [
+      {
+        "id": "answer-path",
+        "label": "Answer path",
+        "focus": [
+          "client",
+          "gateway",
+          "retriever",
+          "qdrant",
+          "vllm"
+        ],
+        "note": "A question is retrieved against, rendered into a template, and generated on a GPU the platform owns."
+      },
+      {
+        "id": "guardrails",
+        "label": "Guardrails",
+        "focus": [
+          "inguard",
+          "outguard",
+          "gateway"
+        ],
+        "note": "Two regex-based checkpoints run inside the gateway process, one before the model and one after."
+      },
+      {
+        "id": "cost",
+        "label": "Cost and limits",
+        "focus": [
+          "client",
+          "gateway",
+          "prometheus"
+        ],
+        "note": "Keys are rate limited in memory, and every answer's token count is turned into an estimated dollar figure."
+      },
+      {
+        "id": "observability",
+        "label": "Observability",
+        "focus": [
+          "gateway",
+          "retriever",
+          "prometheus",
+          "grafana",
+          "alerts"
+        ],
+        "note": "Latency, tokens, cost, guardrail blocks and retrieval scores all land in one Prometheus registry."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "Client",
+      "sublabel": "X-API-Key header",
+      "tag": "per-key rate limit",
+      "pos": [
+        60,
+        250
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/app.py",
+          "line": 202,
+          "end_line": 213,
+          "label": "verify_api_key"
+        }
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "LLM Gateway",
+      "sublabel": "FastAPI :8080",
+      "tag": "orchestrates every step",
+      "pos": [
+        410,
+        250
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/app.py",
+          "line": 350,
+          "end_line": 486,
+          "label": "/chat"
+        }
+      ]
+    },
+    {
+      "id": "inguard",
+      "type": "security",
+      "label": "Input guardrail",
+      "sublabel": "in-process module",
+      "tag": "injection, length, topics",
+      "pos": [
+        410,
+        70
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "guardrails/input_validator.py",
+          "line": 159,
+          "end_line": 233,
+          "label": "validate_input"
+        }
+      ]
+    },
+    {
+      "id": "templates",
+      "type": "database",
+      "label": "Prompt templates",
+      "sublabel": "YAML, cached",
+      "tag": "versioned per file",
+      "pos": [
+        760,
+        570
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/prompt_templates/customer_support.yaml",
+          "label": "template"
+        }
+      ]
+    },
+    {
+      "id": "retriever",
+      "type": "backend",
+      "label": "Retriever",
+      "sublabel": "FastAPI, sentence-transformers",
+      "pos": [
+        760,
+        250
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "rag_pipeline/retriever/retriever_service.py",
+          "line": 137,
+          "end_line": 203,
+          "label": "/retrieve"
+        }
+      ]
+    },
+    {
+      "id": "qdrant",
+      "type": "database",
+      "label": "Qdrant",
+      "sublabel": "vector store :6333",
+      "tag": "cosine, 384 dims",
+      "pos": [
+        1110,
+        250
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "infrastructure/helm/qdrant/values.yaml",
+          "label": "chart"
+        }
+      ]
+    },
+    {
+      "id": "vllm",
+      "type": "cloud",
+      "label": "vLLM",
+      "sublabel": "Llama 3 8B, 2 GPUs",
+      "tag": "OpenAI-compatible",
+      "pos": [
+        410,
+        570
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "serving/vllm_config.yaml",
+          "line": 12,
+          "end_line": 26,
+          "label": "engine args"
+        }
+      ]
+    },
+    {
+      "id": "outguard",
+      "type": "security",
+      "label": "Output guardrail",
+      "sublabel": "filter, then redact PII",
+      "tag": "in-process module",
+      "pos": [
+        60,
+        430
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "guardrails/output_filter.py",
+          "line": 174,
+          "end_line": 232,
+          "label": "filter_output"
+        }
+      ]
+    },
+    {
+      "id": "prometheus",
+      "type": "cloud",
+      "label": "Prometheus",
+      "sublabel": "default registry",
+      "pos": [
+        760,
+        430
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/app.py",
+          "line": 79,
+          "end_line": 113,
+          "label": "metrics"
+        }
+      ]
+    },
+    {
+      "id": "grafana",
+      "type": "frontend",
+      "label": "Grafana",
+      "sublabel": "4 dashboards",
+      "pos": [
+        1110,
+        370
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "monitoring/dashboards/token_usage_cost.json",
+          "label": "cost dashboard"
+        }
+      ]
+    },
+    {
+      "id": "alerts",
+      "type": "security",
+      "label": "PrometheusRule",
+      "sublabel": "8 alerts",
+      "tag": "latency, cost, quality",
+      "pos": [
+        1110,
+        500
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "sources": [
+        {
+          "path": "monitoring/alerts/cost_budget_exceeded.yaml",
+          "label": "budget alert"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Kubernetes namespace: llmops",
+      "wraps": [
+        "gateway",
+        "inguard",
+        "templates",
+        "retriever",
+        "qdrant",
+        "vllm",
+        "outguard",
+        "prometheus",
+        "grafana",
+        "alerts"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "ask",
+      "from": "client",
+      "to": "gateway",
+      "label": "POST /chat",
+      "variant": "emphasis"
+    },
+    {
+      "id": "validate",
+      "from": "inguard",
+      "to": "gateway",
+      "label": "validate and sanitise",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 66
+    },
+    {
+      "id": "retrieve",
+      "from": "gateway",
+      "to": "retriever",
+      "label": "POST /retrieve",
+      "variant": "emphasis"
+    },
+    {
+      "id": "search",
+      "from": "retriever",
+      "to": "qdrant",
+      "label": "top-k over 0.5"
+    },
+    {
+      "id": "generate",
+      "from": "gateway",
+      "to": "vllm",
+      "label": "chat completions",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 206,
+      "labelDx": -34
+    },
+    {
+      "id": "filter",
+      "from": "gateway",
+      "to": "outguard",
+      "label": "filter, then redact",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "right"
+    },
+    {
+      "id": "render",
+      "from": "gateway",
+      "to": "templates",
+      "label": "render Jinja2",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "gateway-metrics",
+      "from": "gateway",
+      "to": "prometheus",
+      "label": "/metrics",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "retriever-metrics",
+      "from": "retriever",
+      "to": "prometheus",
+      "label": "/metrics",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 48
+    },
+    {
+      "id": "dashboards",
+      "from": "prometheus",
+      "to": "grafana",
+      "label": "PromQL"
+    },
+    {
+      "id": "rules",
+      "from": "prometheus",
+      "to": "alerts",
+      "label": "evaluate rules",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The gateway is the whole pipeline",
+      "items": [
+        "Auth, guardrails, retrieval and generation are one request handler",
+        "Retrieval failure is swallowed: the model is asked with no context",
+        "The guardrail modules are imported, not called over the network"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "What the guardrails actually do",
+      "items": [
+        "Input: injection patterns, length cap, blocked topics, HTML strip",
+        "Output: toxic answers become a canned refusal, profanity is replaced",
+        "PII is redacted before logging, not in the response by default"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Cost is measured, not enforced",
+      "items": [
+        "Every answer records token counts and an estimated dollar cost",
+        "Rate limiting is a sliding window in one process's memory",
+        "The budget alert fires after the spend, it does not stop the request"
+      ]
+    }
+  ]
+}

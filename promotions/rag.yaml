@@ -1,0 +1,8 @@
+# The release in production. Changing `champion` is a pull request; CODEOWNERS requires a risk reviewer.
+# `rag promote` applies this file and refuses it unless:
+#   - a gate report exists for <champion> against the current champion and its outcome is pass, or review
+#     with every metric that went to review listed under `acknowledged`;
+#   - `approved_by` names a person.
+champion: r1
+approved_by: ''
+acknowledged: []

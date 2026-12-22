@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "RAG Ingestion Pipeline",
+    "output": "03-rag-ingestion.html",
+    "animation": "trace",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1080,
+      570
+    ],
+    "views": [
+      {
+        "id": "dag",
+        "label": "The nightly DAG",
+        "focus": [
+          "cron",
+          "argo",
+          "loader"
+        ],
+        "note": "Three containers run in order on a shared volume, retried twice each, on a schedule or on demand."
+      },
+      {
+        "id": "transform",
+        "label": "Text becomes vectors",
+        "focus": [
+          "loader",
+          "chunker",
+          "embedder",
+          "qdrant"
+        ],
+        "note": "Documents are flattened to text, split on structural boundaries, then encoded and upserted."
+      },
+      {
+        "id": "read",
+        "label": "The read side",
+        "focus": [
+          "qdrant",
+          "retriever"
+        ],
+        "note": "The retriever encodes queries with the same model, which is the only reason the numbers are comparable."
+      }
+    ]
+  },
+  "stages": [
+    {
+      "label": "Trigger and source"
+    },
+    {
+      "label": "Load"
+    },
+    {
+      "label": "Chunk"
+    },
+    {
+      "label": "Embed"
+    },
+    {
+      "label": "Serve"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "cron",
+      "type": "messagebus",
+      "label": "CronWorkflow",
+      "sublabel": "02:00 UTC daily",
+      "stage": 0,
+      "row": 0,
+      "tag": "or on demand"
+    },
+    {
+      "id": "docs",
+      "type": "external",
+      "label": "Source documents",
+      "sublabel": "PDF, MD, HTML",
+      "stage": 0,
+      "row": 1,
+      "tag": "recursive scan"
+    },
+    {
+      "id": "argo",
+      "type": "cloud",
+      "label": "Argo Workflow",
+      "sublabel": "3-step DAG",
+      "stage": 1,
+      "row": 0,
+      "tag": "retry 2 each"
+    },
+    {
+      "id": "loader",
+      "type": "backend",
+      "label": "Document loader",
+      "sublabel": "PyMuPDF, bs4",
+      "stage": 1,
+      "row": 1,
+      "tag": "SHA-256 doc_id"
+    },
+    {
+      "id": "chunker",
+      "type": "backend",
+      "label": "Chunker",
+      "sublabel": "recursive split",
+      "stage": 2,
+      "row": 1,
+      "tag": "512 and 50 overlap"
+    },
+    {
+      "id": "embedder",
+      "type": "backend",
+      "label": "Embedder",
+      "sublabel": "MiniLM-L6-v2",
+      "stage": 3,
+      "row": 1,
+      "tag": "batches of 64"
+    },
+    {
+      "id": "qdrant",
+      "type": "database",
+      "label": "Qdrant",
+      "sublabel": "collection",
+      "stage": 4,
+      "row": 1,
+      "tag": "cosine, 384 dims"
+    },
+    {
+      "id": "retriever",
+      "type": "backend",
+      "label": "Retriever",
+      "sublabel": "same model",
+      "stage": 4,
+      "row": 2,
+      "tag": "read path"
+    }
+  ],
+  "flows": [
+    {
+      "id": "schedule",
+      "from": "cron",
+      "to": "argo",
+      "label": "nightly",
+      "classification": "02:00 UTC",
+      "variant": "dashed"
+    },
+    {
+      "id": "submit",
+      "from": "argo",
+      "to": "loader",
+      "label": "submits DAG",
+      "classification": "step 1 of 3",
+      "variant": "default"
+    },
+    {
+      "id": "scan",
+      "from": "docs",
+      "to": "loader",
+      "label": "raw files",
+      "classification": "per extension",
+      "variant": "emphasis"
+    },
+    {
+      "id": "loaded",
+      "from": "loader",
+      "to": "chunker",
+      "label": "loaded.jsonl",
+      "classification": "one row per doc",
+      "variant": "emphasis"
+    },
+    {
+      "id": "chunked",
+      "from": "chunker",
+      "to": "embedder",
+      "label": "chunks.jsonl",
+      "classification": "with offsets",
+      "variant": "emphasis"
+    },
+    {
+      "id": "upsert",
+      "from": "embedder",
+      "to": "qdrant",
+      "label": "upsert points",
+      "classification": "vector + payload",
+      "variant": "emphasis"
+    },
+    {
+      "id": "read",
+      "from": "qdrant",
+      "to": "retriever",
+      "label": "online search",
+      "classification": "request time",
+      "variant": "default",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One image, three steps",
+      "items": [
+        "All three steps run the same image with different entry commands",
+        "Work is handed on through a 20Gi PVC, and each step retries twice",
+        "The same DAG runs nightly or on demand with overridden parameters"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Re-running is safe",
+      "items": [
+        "A point id is a UUID5 of the chunk id, so a re-run updates in place",
+        "Doc ids are SHA-256 content hashes, so unchanged files land on the same rows",
+        "The collection is created only if it is missing"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "The agreement nobody enforces",
+      "items": [
+        "Ingestion and the retriever must use the same embedding model",
+        "The collection keeps the vector width of whichever run created it",
+        "A model swap needs a new collection, not just a changed variable"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,280 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "One Chat Request",
+    "output": "02-chat-request.html",
+    "animation": "trace",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1080,
+      570
+    ],
+    "views": [
+      {
+        "id": "check",
+        "label": "Check and retrieve",
+        "focus": [
+          "client",
+          "gateway",
+          "guards",
+          "retriever",
+          "qdrant"
+        ],
+        "note": "The question is validated before anything expensive happens, then matched against the vector store."
+      },
+      {
+        "id": "generate",
+        "label": "Generate",
+        "focus": [
+          "gateway",
+          "vllm"
+        ],
+        "note": "The gateway renders a template around whatever context came back and calls a model it operates itself."
+      },
+      {
+        "id": "answer",
+        "label": "Filter and answer",
+        "focus": [
+          "gateway",
+          "guards",
+          "prom",
+          "client"
+        ],
+        "note": "The answer is filtered, the log is redacted, and the cost of the call is recorded before the caller sees anything."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "Client",
+      "sublabel": "API key"
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Gateway",
+      "sublabel": "FastAPI :8080"
+    },
+    {
+      "id": "guards",
+      "type": "security",
+      "label": "Guardrails",
+      "sublabel": "in process"
+    },
+    {
+      "id": "retriever",
+      "type": "backend",
+      "label": "Retriever",
+      "sublabel": "FastAPI"
+    },
+    {
+      "id": "qdrant",
+      "type": "database",
+      "label": "Qdrant",
+      "sublabel": "vector store"
+    },
+    {
+      "id": "vllm",
+      "type": "cloud",
+      "label": "vLLM",
+      "sublabel": "Llama 3 8B"
+    },
+    {
+      "id": "prom",
+      "type": "messagebus",
+      "label": "Metrics",
+      "sublabel": "Prometheus"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 322,
+      "label": "Check and retrieve"
+    },
+    {
+      "from": 328,
+      "to": 380,
+      "label": "Generate"
+    },
+    {
+      "from": 386,
+      "to": 505,
+      "label": "Filter and answer"
+    }
+  ],
+  "messages": [
+    {
+      "id": "ask",
+      "from": "client",
+      "to": "gateway",
+      "y": 185,
+      "label": "POST /chat",
+      "variant": "emphasis",
+      "note": "An unknown key is 401. A key over its per-minute window is 429, counted in one process's memory."
+    },
+    {
+      "id": "validate",
+      "from": "gateway",
+      "to": "guards",
+      "y": 214,
+      "label": "validate_input",
+      "variant": "security",
+      "note": "Regex injection patterns, a 4096 character cap, blocked topics and HTML stripping. A block returns 400 and the model is never called."
+    },
+    {
+      "id": "retrieve",
+      "from": "gateway",
+      "to": "retriever",
+      "y": 243,
+      "label": "POST /retrieve, top_k",
+      "variant": "default"
+    },
+    {
+      "id": "search",
+      "from": "retriever",
+      "to": "qdrant",
+      "y": 272,
+      "label": "cosine search over 0.5",
+      "variant": "default"
+    },
+    {
+      "id": "chunks",
+      "from": "retriever",
+      "to": "gateway",
+      "y": 301,
+      "label": "context chunks",
+      "variant": "return",
+      "note": "Any retriever error is caught and returns an empty list, so the model is asked anyway with no context."
+    },
+    {
+      "id": "generate",
+      "from": "gateway",
+      "to": "vllm",
+      "y": 333,
+      "label": "chat completions",
+      "variant": "emphasis",
+      "note": "System prompt plus a Jinja2 template rendered around the retrieved context and the sanitised question."
+    },
+    {
+      "id": "completion",
+      "from": "vllm",
+      "to": "gateway",
+      "y": 362,
+      "label": "text and token usage",
+      "variant": "return",
+      "note": "An HTTP error becomes 502 for the caller, a timeout becomes 504."
+    },
+    {
+      "id": "filter",
+      "from": "gateway",
+      "to": "guards",
+      "y": 391,
+      "label": "filter, then redact",
+      "variant": "security",
+      "note": "A toxic match replaces the whole answer with a fixed refusal. Profanity is masked, hedging only raises a flag. PII redaction applies to the log line, not the reply."
+    },
+    {
+      "id": "safe",
+      "from": "guards",
+      "to": "gateway",
+      "y": 422,
+      "label": "safe text",
+      "variant": "return"
+    },
+    {
+      "id": "record",
+      "from": "gateway",
+      "to": "prom",
+      "y": 451,
+      "label": "latency, tokens, cost",
+      "variant": "dashed",
+      "note": "Cost is estimated from token counts at rates hard-coded in the handler."
+    },
+    {
+      "id": "answer",
+      "from": "gateway",
+      "to": "client",
+      "y": 480,
+      "label": "answer, sources, tokens",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "gateway",
+      "from": 180,
+      "to": 486,
+      "type": "backend"
+    },
+    {
+      "participant": "guards",
+      "from": 209,
+      "to": 230,
+      "type": "security"
+    },
+    {
+      "participant": "retriever",
+      "from": 238,
+      "to": 307,
+      "type": "backend"
+    },
+    {
+      "participant": "qdrant",
+      "from": 267,
+      "to": 290,
+      "type": "database"
+    },
+    {
+      "participant": "vllm",
+      "from": 328,
+      "to": 368,
+      "type": "cloud"
+    },
+    {
+      "participant": "guards",
+      "from": 386,
+      "to": 428,
+      "type": "security"
+    },
+    {
+      "participant": "prom",
+      "from": 446,
+      "to": 468,
+      "type": "messagebus"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Cheap checks come first",
+      "items": [
+        "The key and the rate limit are checked before any work",
+        "Input validation runs before retrieval or generation",
+        "A blocked prompt costs nothing but a 400"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Retrieval is best effort",
+      "items": [
+        "A retriever error is logged and returns an empty list",
+        "The prompt then says no relevant context was found",
+        "The answer still comes back, just without grounding"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "What the caller is told",
+      "items": [
+        "502 for a model error, 504 for a timeout, 429 over the limit",
+        "Sources come back truncated to 200 characters each",
+        "Token counts and latency are returned with every answer"
+      ]
+    }
+  ]
+}

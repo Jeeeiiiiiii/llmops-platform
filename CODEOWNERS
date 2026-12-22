@@ -1,0 +1,4 @@
+# A release goes live only with a risk reviewer's approval.
+/promotions/ @risk-reviewers
+/releases/ @risk-reviewers
+/eval/golden.yaml @risk-reviewers

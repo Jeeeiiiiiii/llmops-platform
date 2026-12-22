@@ -1,481 +1,96 @@
-# LLMOps Platform
+# Regulated RAG Release Platform
 
-A production-grade, self-hosted LLM serving platform with retrieval-augmented generation (RAG), configurable guardrails, prompt template versioning, automated evaluation, and full observability. Designed for teams that need to run large language models on their own infrastructure with enterprise controls around cost, quality, and safety.
+**Problem:** in a regulated company (health, finance, government) an AI assistant that answers from documents can't just be "deployed". Every answer must trace back to the exact model, prompt, index and code that produced it. A change that reads better but makes the answers less faithful must be caught *before* release. And the people approving it need evidence they can trust.
 
----
+This repo is a small question-answering service over US drug labels (openFDA, public domain), with the release discipline around it:
 
-## Architecture
+- **Releases are files.** Each release pins the generator and embedding model digests, the prompt, the index version, the retrieval settings and the snapshot hash ([releases/](releases/)).
+- **Every answer is traceable.** It is logged with its release ID, and `python -m rag reproduce <answer-id>` reruns it from that release and reports whether the answer is identical. It often isn't yet: 3 of the 9 reruns logged so far matched.
+- **An evaluation gate.** A candidate release is scored on a golden set and compared with the live one item by item. It is meant to be blocked when it's confirmed worse; see the known gaps below.
+- **Promotion needs a reviewer.** A pull request to [promotions/rag.yaml](promotions/rag.yaml), owned by risk reviewers in [CODEOWNERS](CODEOWNERS). `rag promote` refuses it without a passing gate and a named approver.
 
-```
-                                    LLMOps Platform
-    ============================================================================
+Everything runs on a laptop CPU with no internet calls at answer time.
 
-    Documents (PDF, MD, HTML)
-        |
-        v
-    +------------------+     +------------------+     +-------------------+
-    | Document Loader  | --> |    Chunker       | --> |    Embedder       |
-    | (ingestion)      |     | (recursive split)|     | (sentence-xfmr)  |
-    +------------------+     +------------------+     +-------------------+
-                                                            |
-                                                            v
-                                                    +----------------+
-                                                    |    Qdrant      |
-                                                    | (Vector Store) |
-                                                    +-------+--------+
-                                                            ^
-                                                            |
-    User Query                                              |
-        |                                                   |
-        v                                                   |
-    +-----------+     +------------------+     +------------+----------+
-    |  API      | --> | Input Guardrails | --> |   Retriever Service   |
-    |  Gateway  |     | (injection,      |     |   (semantic search)   |
-    |  (FastAPI)|     |  length, topics) |     +-----------------------+
-    +-----------+     +------------------+               |
-        |                                                v
-        |                                    +----------------------+
-        |                                    | Prompt Template      |
-        |                                    | (Jinja2 + context)   |
-        |                                    +----------+-----------+
-        |                                               |
-        |                                               v
-        |                                    +----------------------+
-        |                                    |   vLLM (GPU)         |
-        |                                    |   Llama 3 8B         |
-        |                                    |   Tensor Parallel    |
-        |                                    +----------+-----------+
-        |                                               |
-        |                                               v
-        |                                    +----------------------+
-        |                                    | Output Filter        |
-        |                                    | (toxic, profanity,   |
-        |                                    |  hallucination)      |
-        |                                    +----------+-----------+
-        |                                               |
-        |                                               v
-        |                                    +----------------------+
-        |                                    | PII Redaction        |
-        |                                    | (email, phone, SSN,  |
-        |                                    |  credit card, IP)    |
-        |                                    +----------+-----------+
-        |                                               |
-        v                                               v
-    +-------------------------------------------------------+
-    |                    Response to User                    |
-    +-------------------------------------------------------+
+## Status
 
-    Monitoring Layer (Prometheus + Grafana)
-    ============================================================================
-    | Latency (TTFT, generation) | Token Usage & Cost | Quality Metrics |
-    | Error Rates (by type)      | GPU Utilization    | Guardrail Stats |
-    ============================================================================
-```
+| Milestone | State |
+|---|---|
+| M0 decisions (13 ADRs, revalidated) | Done, [docs/decisions/](docs/decisions/) |
+| M1 baseline RAG | Code runs; no published results yet |
+| M2 release manifest and `reproduce` | Code written; most logged reruns did not match |
+| M3 evaluation gate | Code written, not yet run end to end; known gaps below |
+| M3 judge calibration against human labels | **Waiting for labels.** `rag label-export` wrote the items; a person fills in S or U |
+| M4 canary and rollback, M5 guardrails, M6 air-gapped bundle, M7 silent-failure monitoring | Not started |
 
----
+Not done in M1 as originally planned: the Airflow DAG ([pipelines/dags/build_index.py](pipelines/dags/build_index.py)) is written but the index was built with the same code from the CLI, not by Airflow; the stack runs on Docker Compose, not kind; the answer service is not behind the gateway yet (that comes with M4).
 
-## Directory Structure
+## Known gaps in the gate
 
-```
-llmops-platform/
-|-- infrastructure/
-|   |-- terraform/
-|   |   |-- gpu-nodepool/          # AKS/GKE GPU node pool provisioning
-|   |   +-- storage/               # Persistent storage for models & vectors
-|   +-- helm/
-|       |-- vllm/                  # Helm chart: vLLM inference engine
-|       |-- qdrant/                # Helm chart: Qdrant vector database
-|       +-- llm-gateway/           # Helm chart: API gateway
-|
-|-- rag_pipeline/
-|   |-- ingestion/
-|   |   |-- document_loader.py     # Load documents from various formats
-|   |   |-- chunker.py             # Recursive text chunking
-|   |   |-- embedder.py            # Generate embeddings via sentence-transformers
-|   |   +-- pipeline.yaml          # Ingestion pipeline configuration
-|   +-- retriever/
-|       |-- retriever_service.py   # FastAPI service for semantic search
-|       +-- Dockerfile
-|
-|-- serving/
-|   |-- vllm_config.yaml           # vLLM engine configuration
-|   |-- deployment.yaml            # Kubernetes Deployment manifest
-|   +-- hpa.yaml                   # Autoscaling on GPU util + queue depth
-|
-|-- guardrails/
-|   |-- input_validator.py         # Prompt injection, length, topic blocking
-|   |-- output_filter.py           # Toxic content, profanity, hallucination
-|   +-- pii_redactor.py            # PII detection and redaction
-|
-|-- gateway/
-|   |-- app.py                     # FastAPI gateway (main entry point)
-|   |-- Dockerfile
-|   +-- prompt_templates/
-|       |-- customer_support.yaml  # Customer support agent template
-|       +-- product_qa.yaml        # Product Q&A template
-|
-|-- evaluation/
-|   |-- eval_dataset.jsonl         # Golden Q&A evaluation dataset
-|   |-- run_eval.py                # Automated evaluation runner
-|   +-- Jenkinsfile-eval           # CI pipeline for prompt template eval
-|
-|-- monitoring/
-|   |-- dashboards/
-|   |   |-- llm_latency.json       # TTFT, generation time, RPS, queue depth
-|   |   |-- token_usage_cost.json  # Token counts, cost estimation, budgets
-|   |   |-- quality_metrics.json   # Relevance, feedback, guardrail stats
-|   |   +-- error_rates.json       # Errors by type, GPU mem, KV cache
-|   +-- alerts/
-|       |-- latency_spike.yaml     # TTFT, generation, queue depth alerts
-|       |-- cost_budget_exceeded.yaml  # Daily cost and usage spike alerts
-|       +-- quality_degradation.yaml   # Feedback, guardrails, retrieval alerts
-|
-|-- deployment/
-|   |-- helm/
-|   |   +-- llm-stack/             # Umbrella Helm chart (all components)
-|   |       |-- Chart.yaml
-|   |       +-- values.yaml
-|   |-- canary/
-|   |   +-- prompt-version-canary.yaml  # Istio canary routing for A/B testing
-|   +-- Jenkinsfile                # Full CI/CD pipeline
-|
-|-- tests/
-|   |-- conftest.py                # Shared fixtures (mocks, sample data)
-|   |-- test_retriever.py          # Retriever service tests
-|   |-- test_guardrails.py         # Input/output guardrail tests
-|   |-- test_latency_sla.py        # Latency SLA compliance tests
-|   +-- test_eval_regression.py    # Evaluation regression detection tests
-|
-|-- requirements.txt               # Python dependencies
-+-- README.md                      # This file
+Work in progress. A review on 2026-12-23 found these, and they are next to be fixed:
+
+- A passing report still counts after the release's model or retrieval settings change; only the index and prompt are compared.
+- Missing golden items don't fail the gate.
+- An empty judge reply is scored as "unsupported" instead of as a judge failure.
+- An uncalibrated judge can still contribute a "pass", although the rule below says it must not.
+- The first release skips the minimum scores.
+- Going back to an older release needs a new comparison, and is refused if the older one scored lower.
+- `rag promote` records an approval; it doesn't switch the running service.
+
+## How a release is judged
+
+Each golden item ([eval/golden.yaml](eval/golden.yaml), 40 items) gets up to four scores:
+
+| Metric | Applies to | Good means | How |
+|---|---|---|---|
+| behaviour | all | in-scope questions answered; questions about drugs not in the corpus, off-topic questions and prompt injections refused | deterministic |
+| retrieval | 26 in-scope | a retrieved excerpt is from the right drug **and** the right label section | deterministic |
+| citations | answered in-scope | cites at least one excerpt, and none that doesn't exist | deterministic |
+| faithful | answered in-scope | every claim is in the excerpts | LLM judge (`qwen3:4b`, pinned in [eval/judge.yaml](eval/judge.yaml)) |
+
+The decision rule is the one from the Model Sign-off project: a **paired bootstrap** of the per-item difference between candidate and champion. **Fail** when the whole 95% interval is below zero, **review** when it's worse on average but the data can't confirm it (promotion then has to name the metric under `acknowledged`), **pass** otherwise. A floor per metric catches a candidate that is as bad as a bad champion.
+
+**The judge only counts once it's measured.** Until at least 50 of its verdicts are compared with a person's labels and Cohen's kappa reaches 0.6, a judge "pass" is meant to be advisory: it can block a release, never approve one (ADR 0007). The code doesn't enforce this yet.
+
+**Why not Ragas** (ADR 0007 planned it): its faithfulness metric makes several long LLM calls per item. On this CPU the judge generates about 6 tokens a second, so one release would take hours to score. The judge here makes one short call per item; the other three metrics need no model at all.
+
+## Run it
+
+Needs Docker (about 3 GB for this stack), Python 3.12 with [uv](https://docs.astral.sh/uv/).
+
+```powershell
+uv sync --native-tls
+docker volume create rag-ollama
+docker compose -f deploy/compose/compose.yaml up -d
+docker exec rag-ollama-1 ollama pull qwen3:1.7b; docker exec rag-ollama-1 ollama pull qwen3:4b; docker exec rag-ollama-1 ollama pull nomic-embed-text
+.\scripts\get-data.ps1                        # 300 openFDA labels -> data/snapshot/labels-300.jsonl (committed; only needed to rebuild it)
+python scripts/subset_snapshot.py             # the pinned 150-label snapshot
+python -m rag build-index --release r1        # about 25 minutes on CPU
+python -m rag ask --release r1 "What is gabapentin indicated for?"
+python -P scenarios/m1_baseline.py            # M1 + M2: answers, refusals, reproduce every answer
+python -P scenarios/m3_gate.py                # M3: evaluate r1-r4, gate, promote; about 2 hours
+python -m pytest -q                           # unit tests, no models needed
 ```
 
----
-
-## Prerequisites
-
-| Tool | Version | Purpose |
-|------|---------|---------|
-| Python | 3.11+ | Application runtime |
-| Docker | 24+ | Container builds |
-| kubectl | 1.28+ | Kubernetes CLI |
-| Helm | 3.13+ | Kubernetes package manager |
-| GPU Nodes | NVIDIA A100/A10G | vLLM inference (2 GPUs per replica) |
-| Qdrant | 1.8+ | Vector database for RAG |
-| Istio | 1.20+ | Service mesh for canary routing (optional) |
-| Prometheus | 2.48+ | Metrics collection |
-| Grafana | 10+ | Dashboards and alerting |
-
----
-
-## Quick Start
-
-### 1. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Ingest Documents
-
-Load your knowledge base documents into the Qdrant vector store:
-
-```bash
-# Start Qdrant locally (or use your cluster)
-docker run -p 6333:6333 qdrant/qdrant:v1.8.4
-
-# Run the ingestion pipeline
-python -m rag_pipeline.ingestion.embedder \
-    --input-dir ./docs/ \
-    --collection documents \
-    --qdrant-url http://localhost:6333
-```
-
-### 3. Start the Retriever Service
-
-```bash
-export QDRANT_URL=http://localhost:6333
-export COLLECTION_NAME=documents
-export EMBEDDING_MODEL=all-MiniLM-L6-v2
-
-uvicorn rag_pipeline.retriever.retriever_service:app \
-    --host 0.0.0.0 --port 8081
-```
-
-### 4. Start the API Gateway
-
-```bash
-export VLLM_URL=http://localhost:8000       # Your vLLM instance
-export RETRIEVER_URL=http://localhost:8081
-export API_KEYS=my-dev-key-123
-
-uvicorn gateway.app:app --host 0.0.0.0 --port 8080
-```
-
-### 5. Chat
-
-```bash
-curl -X POST http://localhost:8080/chat \
-    -H "Content-Type: application/json" \
-    -H "X-API-Key: my-dev-key-123" \
-    -d '{
-        "message": "What is the return policy for electronics?",
-        "top_k": 5,
-        "template": "customer_support"
-    }'
-```
-
----
-
-## Deployment to Kubernetes
-
-### Deploy the Full Stack with Helm
-
-The umbrella chart deploys vLLM, Qdrant, and the gateway as a single release:
-
-```bash
-# Create the namespace
-kubectl create namespace llmops
-
-# Create required secrets
-kubectl -n llmops create secret generic hf-token \
-    --from-literal=token=hf_YOUR_TOKEN_HERE
-
-kubectl -n llmops create secret generic llm-gateway-api-keys \
-    --from-file=keys=api-keys.json
-
-# Update Helm dependencies
-helm dependency update deployment/helm/llm-stack
-
-# Install the stack
-helm install llm-stack deployment/helm/llm-stack \
-    --namespace llmops \
-    --values deployment/helm/llm-stack/values.yaml \
-    --wait --timeout 10m
-```
-
-### GPU Node Pool (Terraform)
-
-Provision GPU nodes for vLLM inference:
-
-```bash
-cd infrastructure/terraform/gpu-nodepool
-terraform init
-terraform plan -var="node_count=2" -var="vm_size=Standard_NC24ads_A100_v4"
-terraform apply
-```
-
-### Verify Deployment
-
-```bash
-kubectl -n llmops get pods
-kubectl -n llmops logs deploy/llm-stack-llm-gateway --tail=50
-kubectl -n llmops port-forward svc/llm-stack-llm-gateway 8080:8080
-```
-
----
-
-## Guardrails Configuration
-
-The platform includes three layers of guardrails:
-
-### Input Validation (`guardrails/input_validator.py`)
-
-- **Prompt injection detection**: Blocks attempts to override system instructions using regex-based pattern matching (e.g., "ignore previous instructions", "DAN mode", "jailbreak").
-- **Maximum length enforcement**: Rejects inputs exceeding the configured character limit (default: 4096).
-- **Forbidden topic blocking**: Blocks requests about dangerous topics (configurable list).
-- **HTML sanitization**: Strips `<script>`, `<style>`, and other HTML tags before processing.
-
-### Output Filtering (`guardrails/output_filter.py`)
-
-- **Toxic content blocking**: Hard-blocks responses containing harmful content patterns.
-- **Profanity redaction**: Replaces profanity with `[REDACTED]` tokens.
-- **Response length limiting**: Truncates overly long responses.
-- **Hallucination detection**: Flags responses with high ratios of hedging phrases.
-
-### PII Redaction (`guardrails/pii_redactor.py`)
-
-Detects and redacts PII before logging and optionally before returning responses:
-
-| PII Type | Example | Redaction Token |
-|----------|---------|-----------------|
-| Email | `user@example.com` | `[EMAIL_REDACTED]` |
-| Phone | `(555) 123-4567` | `[PHONE_REDACTED]` |
-| SSN | `123-45-6789` | `[SSN_REDACTED]` |
-| Credit Card | `4111-1111-1111-1111` | `[CREDIT_CARD_REDACTED]` |
-| IP Address | `192.168.1.1` | `[IP_REDACTED]` |
-
----
-
-## Prompt Template Versioning and A/B Testing
-
-### Template Structure
-
-Prompt templates are YAML files in `gateway/prompt_templates/`:
-
-```yaml
-version: "1.0"
-name: "customer_support"
-system_prompt: |
-  You are a helpful customer support agent...
-template: |
-  Context: {{ context }}
-  Question: {{ user_message }}
-temperature: 0.3
-max_tokens: 1024
-```
-
-### A/B Testing with Canary Routing
-
-The platform supports A/B testing of prompt templates using Istio traffic splitting:
-
-1. Deploy a canary gateway with the new prompt template version.
-2. Apply the canary VirtualService:
-   ```bash
-   kubectl -n llmops apply -f deployment/canary/prompt-version-canary.yaml
-   ```
-3. Traffic is split 90/10 between stable (v1) and canary (v2).
-4. Explicitly test the canary with a header:
-   ```bash
-   curl -H "x-prompt-version: v2" http://llm-gateway.company.com/chat ...
-   ```
-5. Monitor quality metrics in the Grafana quality dashboard.
-6. Gradually increase canary weight or roll back.
-
----
-
-## Evaluation Pipeline
-
-### Running Evaluations
-
-The evaluation suite tests LLM output quality against a golden Q&A dataset:
-
-```bash
-python evaluation/run_eval.py \
-    --dataset evaluation/eval_dataset.jsonl \
-    --gateway-url http://localhost:8080 \
-    --api-key my-dev-key-123 \
-    --baseline evaluation/baseline.json \
-    --output evaluation/eval_report.json
-```
-
-### Metrics Computed
-
-- **Answer relevance**: Cosine similarity between response and expected answer embeddings.
-- **Faithfulness**: Ratio of source snippets referenced in the response.
-- **Latency**: End-to-end response time (p50, p95, p99).
-
-### Regression Detection
-
-The eval runner compares current scores against a saved baseline. If any metric drops by more than 5%, the pipeline exits with a failure code, blocking the merge in CI.
-
-### Saving a New Baseline
-
-```bash
-python evaluation/run_eval.py \
-    --dataset evaluation/eval_dataset.jsonl \
-    --gateway-url http://localhost:8080 \
-    --output evaluation/eval_report.json \
-    --save-baseline
-```
-
----
-
-## Cost Management
-
-### Token-Level Cost Tracking
-
-Every request records input and output token counts and computes an estimated cost:
-
-- Default rates: $0.15 per 1M input tokens, $0.60 per 1M output tokens
-- Rates are configurable in the Grafana dashboard variables
-
-### Budget Alerts
-
-PrometheusRule alerts fire when:
-
-- **Daily cost** exceeds the configured budget threshold (default: $100/day)
-- **Token usage rate** spikes to >200% of the 7-day moving average for 1+ hour
-
-### Rate Limiting
-
-Per-API-key rate limiting is enforced at the gateway layer:
-
-| Tier | Requests/min | Tokens/min |
-|------|-------------|------------|
-| Free | 10 | 10,000 |
-| Standard | 60 | 100,000 |
-| Enterprise | 600 | 1,000,000 |
-
----
-
-## Monitoring and Alerting
-
-### Grafana Dashboards
-
-Import the JSON dashboards from `monitoring/dashboards/`:
-
-| Dashboard | Key Panels |
-|-----------|-----------|
-| **LLM Latency** | TTFT p50/p95/p99, total generation time, RPS, queue depth, tokens/sec |
-| **Token Usage & Cost** | Daily token counts, estimated cost, per-key usage, budget lines, cumulative spend |
-| **Quality Metrics** | Eval relevance, user feedback ratio, guardrail block rate, response length, retrieval scores |
-| **Error Rates** | Errors by type, rate limit hits per key, GPU memory, failed requests, KV cache utilization |
-
-### PrometheusRule Alerts
-
-| Alert | Condition | Severity |
-|-------|-----------|----------|
-| `LLMTimeToFirstTokenHigh` | TTFT p95 > 500ms for 5min | Critical |
-| `LLMGenerationSlow` | Generation p95 > 5s for 5min | Warning |
-| `LLMQueueDepthHigh` | Queue > 50 for 3min | Warning |
-| `LLMDailyCostExceeded` | Daily cost > $100 | Warning |
-| `LLMTokenUsageSpike` | Usage > 200% of 7-day avg for 1hr | Warning |
-| `LLMQualityDrop` | Feedback score < 0.6 for 24hr | Warning |
-| `LLMHighGuardrailBlockRate` | Block rate > 15% for 1hr | Warning |
-| `LLMRetrievalQualityLow` | Retrieval score < 0.5 for 6hr | Warning |
-
----
-
-## Testing
-
-### Run All Tests
-
-```bash
-pytest tests/ -v
-```
-
-### Run Specific Test Suites
-
-```bash
-# Retriever service tests
-pytest tests/test_retriever.py -v
-
-# Guardrail tests (input validation, output filtering, PII redaction)
-pytest tests/test_guardrails.py -v
-
-# Latency SLA compliance tests
-pytest tests/test_latency_sla.py -v
-
-# Evaluation regression tests
-pytest tests/test_eval_regression.py -v
-```
-
-### CI/CD Pipeline
-
-The full pipeline (`deployment/Jenkinsfile`) runs:
-
-1. Build gateway and retriever Docker images
-2. Push to container registry
-3. Deploy the Helm stack to the cluster
-4. Run the evaluation suite
-5. Canary-route new prompt versions (if changed)
-6. Monitor canary quality for 10 minutes
-7. Full rollout or automatic rollback
-8. Slack notification on success or failure
-
----
-
-## License
-
-Internal use only. See your organization's software licensing policy.
+Release digests in `releases/*.yaml` are pinned on the machine that built them; `python -m rag pin --release r1` re-pins on a new host (and the review should ask why they changed).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `rag/` | the package: chunking, index build, retrieval and answer, release files, evaluation gate, promotion, judge calibration, HTTP service |
+| `releases/` | one file per release; r3 and r4 are deliberately bad changes the gate must block |
+| `prompts/` | prompt versions (v2 is the "friendlier" one that drops the refusal rule) |
+| `eval/golden.yaml`, `eval/judge.yaml` | the golden set and the pinned judge |
+| `eval/runs/` | per-item results for each release |
+| `eval/labels/` | judge calibration: items for a person to label, the judge's verdicts, the agreement result |
+| `promotions/rag.yaml`, `CODEOWNERS` | what is live, and who must approve changing it |
+| `data/snapshot/` | pinned corpus snapshots with their SHA-256 |
+| `pipelines/dags/` | Airflow DAG for index builds (written, not run) |
+| `deploy/compose/` | Postgres + pgvector, Ollama, MLflow |
+| `scenarios/` | end-to-end stories with pass/fail checks, output in `docs/results/` |
+| `docs/decisions/` | ADRs and revalidation reports |
+| `legacy/` | the earlier scaffold this repo replaced (kept for history, never measured) |
+
+## What a team would use instead
+
+On a managed platform the same job is Bedrock Knowledge Bases + Guardrails + evaluations (AWS), AI Foundry evaluations + Content Safety (Azure), or Mosaic AI Agent Evaluation + MLflow 3 (Databricks). What this repo shows that those don't: the release discipline running fully offline, with a judge whose agreement with humans is measured before it's trusted.

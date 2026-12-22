@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Release and Prompt Canary",
+    "output": "04-release-pipeline.html",
+    "animation": "trace",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1120,
+      595
+    ],
+    "views": [
+      {
+        "id": "always",
+        "label": "Every build",
+        "focus": [
+          "build",
+          "push",
+          "deploy",
+          "eval"
+        ],
+        "note": "Two images, one umbrella chart, then a quality gate that compares against a saved baseline."
+      },
+      {
+        "id": "prompts",
+        "label": "Only when prompts change",
+        "focus": [
+          "canary",
+          "promote"
+        ],
+        "note": "A prompt template edit is the only thing that opens the canary path, and it closes ten minutes later."
+      },
+      {
+        "id": "stops",
+        "label": "Where it stops",
+        "focus": [
+          "eval",
+          "promote",
+          "stop",
+          "revert"
+        ],
+        "note": "A quality regression or a bad canary fails the build; only the canary path undoes anything."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "agent",
+      "label": "Jenkins agent"
+    },
+    {
+      "id": "cluster",
+      "label": "llmops namespace"
+    },
+    {
+      "id": "canarylane",
+      "label": "Prompt version rollout"
+    },
+    {
+      "id": "stops",
+      "label": "Failure handling",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "build",
+    "push",
+    "deploy",
+    "eval",
+    "canary",
+    "promote"
+  ],
+  "nodes": [
+    {
+      "id": "build",
+      "lane": "agent",
+      "col": 0,
+      "type": "backend",
+      "label": "Build images",
+      "sublabel": "gateway, retriever",
+      "tag": "two Dockerfiles"
+    },
+    {
+      "id": "push",
+      "lane": "agent",
+      "col": 1,
+      "type": "messagebus",
+      "label": "Push and tag",
+      "sublabel": "registry, latest"
+    },
+    {
+      "id": "deploy",
+      "lane": "cluster",
+      "col": 2,
+      "type": "cloud",
+      "label": "Deploy stack",
+      "sublabel": "umbrella chart",
+      "tag": "vLLM, Qdrant, gateway"
+    },
+    {
+      "id": "eval",
+      "lane": "cluster",
+      "col": 3,
+      "type": "security",
+      "label": "Run eval",
+      "sublabel": "golden Q&A set",
+      "tag": "blocking gate"
+    },
+    {
+      "id": "canary",
+      "lane": "canarylane",
+      "col": 4,
+      "type": "cloud",
+      "label": "Canary 90 / 10",
+      "sublabel": "Istio routing",
+      "tag": "template change only"
+    },
+    {
+      "id": "promote",
+      "lane": "canarylane",
+      "col": 5,
+      "type": "cloud",
+      "label": "Watch, then v2",
+      "sublabel": "10 min, error rate",
+      "tag": "routing removed"
+    },
+    {
+      "id": "stop",
+      "lane": "stops",
+      "col": 3,
+      "type": "security",
+      "label": "Fail the build",
+      "sublabel": "regression found"
+    },
+    {
+      "id": "revert",
+      "lane": "stops",
+      "col": 5,
+      "type": "security",
+      "label": "Delete canary",
+      "sublabel": "traffic back to v1",
+      "tag": "then fail"
+    }
+  ],
+  "edges": [
+    {
+      "from": "build",
+      "to": "push"
+    },
+    {
+      "from": "push",
+      "to": "deploy",
+      "variant": "emphasis",
+      "route": "drop",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "deploy",
+      "to": "eval"
+    },
+    {
+      "from": "eval",
+      "to": "canary",
+      "label": "no regression",
+      "variant": "emphasis",
+      "route": "drop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 20,
+      "labelDx": 26
+    },
+    {
+      "from": "canary",
+      "to": "promote",
+      "label": "under 5%",
+      "variant": "emphasis",
+      "labelDy": 58
+    },
+    {
+      "from": "eval",
+      "to": "stop",
+      "label": "5% drop",
+      "variant": "security",
+      "role": "error",
+      "route": "drop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 13
+    },
+    {
+      "from": "promote",
+      "to": "revert",
+      "label": "over 5%",
+      "variant": "security",
+      "role": "error",
+      "route": "drop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 13
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "The gate that runs every time",
+      "items": [
+        "The eval suite asks the deployed gateway the golden questions",
+        "Relevance and faithfulness are compared against a saved baseline",
+        "A drop of more than 5% on any metric fails the build"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "The canary is opt-in",
+      "items": [
+        "Three stages run only when files under prompt_templates change",
+        "Istio splits 90 / 10, and an x-prompt-version header forces the canary",
+        "Promotion sets an environment variable, then deletes the routing"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What rollback means here",
+      "items": [
+        "A bad canary deletes the VirtualService, so traffic returns to v1",
+        "That is the one automatic revert in the pipeline",
+        "The eval gate runs after the stack is deployed, so a regression is already live"
+      ]
+    }
+  ]
+}

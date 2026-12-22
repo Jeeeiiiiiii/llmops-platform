@@ -1,0 +1,45 @@
+# Local stack for development (M1). The cluster version is in deploy/k8s.
+# Ports: Postgres 5433, Ollama 11434, MLflow 5050 (5000/8080 are often taken on this laptop).
+name: rag
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    ports: ["5433:5432"]
+    volumes: ["rag-pg:/var/lib/postgresql"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag"]
+      interval: 5s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.40.16
+    ports: ["11434:11434"]
+    volumes: ["rag-ollama:/root/.ollama"]
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+    mem_limit: 5g
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    # SQLite for now; the Postgres backend needs psycopg2 in the image (cluster milestone).
+    command: >
+      mlflow server --host 0.0.0.0 --port 5050 --workers 1
+      --backend-store-uri sqlite:////data/mlflow.db --artifacts-destination /data/artifacts
+    environment:
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    ports: ["5050:5050"]
+    volumes: ["rag-mlflow:/data"]
+    mem_limit: 1g
+
+volumes:
+  rag-pg: {}
+  rag-ollama:
+    external: true
+  rag-mlflow: {}

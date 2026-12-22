@@ -1,0 +1,9 @@
+.venv/
+.local/
+__pycache__/
+*.pyc
+.pytest_cache/
+mlruns/
+
+# generated diagram checks (contain local paths)
+*.visual-check.*
