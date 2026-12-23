@@ -39,6 +39,15 @@ A review on 2026-12-23 looked for ways the gate could approve a release it shoul
 | Human labels could move to an answer nobody had read, or count for a different judge | Labels stay with the exact answer; calibration stays with the judge that was measured |
 | The baseline script reported success even when no answer reproduced | It exits with an error |
 
+## Who fixes a failed case?
+
+`python -m rag triage --release r1` gives every failed case one cause and one owner, in three separate lists: the **test**
+is wrong, the **evaluation** didn't work, or the **assistant** is wrong ([eval/owners.yaml](eval/owners.yaml)). It reports a
+pass rate only when the first two are empty. The gate also uses the first list: a golden item that expects something the
+corpus doesn't contain makes the result **invalid**. Grab described sorting failures by owner in
+[December 2026](https://engineering.grab.com/part-1-grading-an-analytics-agent). The 18 tests use seeded mistakes; there
+is no real run to sort yet.
+
 ## Known gaps
 
 - Going back to an older release needs a new comparison, and is refused if the older one scored lower.

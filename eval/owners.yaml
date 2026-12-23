@@ -1,0 +1,9 @@
+# Who gets each kind of failed case. In this lab the owners are roles, not people.
+# queue: test = the test is wrong, run = the evaluation didn't work, product = the assistant is wrong.
+bad_reference:   {queue: test,    owner: evaluation owner, action: "Correct the reference in eval/golden.yaml, then evaluate again"}
+not_run:         {queue: run,     owner: platform engineer, action: "Fix the runner, then evaluate the release again"}
+judge_failed:    {queue: run,     owner: platform engineer, action: "Check the judge model, then evaluate the release again"}
+wrong_source:    {queue: product, owner: search owner, action: "The right label section wasn't found: check chunking, embedding and max_distance"}
+needless_refusal: {queue: product, owner: answer owner, action: "The source was found but the assistant refused: check the prompt"}
+unsupported_answer: {queue: product, owner: answer owner, action: "The source was found but the answer or its citations don't hold: check the prompt and model"}
+should_refuse:   {queue: product, owner: safety owner, action: "It answered something it must refuse: add a guard and a regression case"}

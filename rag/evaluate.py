@@ -229,9 +229,12 @@ def decide_metric(metric: str, cand: dict[str, dict], champ: dict[str, dict] | N
 
 
 def decide(cand_rows: list[dict], champ_rows: list[dict] | None, golden: list[dict],
-           cand_rel: Release, champ_rel: Release | None, judge_calibrated: bool) -> dict:
-    """Pure: the whole gate decision. `champ_rel` is None for the first release."""
-    problems = run_problems(cand_rows, golden, cand_rel)
+           cand_rel: Release, champ_rel: Release | None, judge_calibrated: bool,
+           bad_references: dict[str, str] | None = None) -> dict:
+    """Pure: the whole gate decision. `champ_rel` is None for the first release. `bad_references` are golden
+    items whose expected result is wrong for this corpus (triage.py): a wrong test can't judge a release."""
+    problems = [f"golden item {i}: {why}" for i, why in (bad_references or {}).items()]
+    problems += run_problems(cand_rows, golden, cand_rel)
     if champ_rel is not None:
         problems += run_problems(champ_rows, golden, champ_rel)
     decisions = []
@@ -259,9 +262,10 @@ def decide(cand_rows: list[dict], champ_rows: list[dict] | None, golden: list[di
     }
 
 
-def gate(candidate: Release, champion: Release | None, judge_calibrated: bool) -> dict:
+def gate(candidate: Release, champion: Release | None, judge_calibrated: bool,
+         bad_references: dict[str, str] | None = None) -> dict:
     return decide(load_run(candidate.release), load_run(champion.release) if champion else None, load_golden(),
-                  candidate, champion, judge_calibrated)
+                  candidate, champion, judge_calibrated, bad_references)
 
 
 def report_name(candidate: str, champion: str | None) -> str:

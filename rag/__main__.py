@@ -8,6 +8,7 @@
   gate         --candidate r2 [--champion r1]
                                      pass / review / fail / inconclusive / invalid vs the champion (or the floors
                                      alone when nothing is live yet); writes docs/results/gate-*.md and .json
+  triage       --release r1          every failed case with its cause and owner; writes docs/results/triage-*.md
   promote                            apply promotions/rag.yaml; refused without gate evidence and an approver
   label-export                       write eval/labels/judge-items.csv for a person to label (judge verdicts hidden)
   label-score                        compare the filled-in labels with the judge: Cohen's kappa
@@ -18,7 +19,7 @@ import sys
 
 import mlflow
 
-from . import calibration, config, evaluate, index, release, store
+from . import calibration, config, evaluate, index, release, store, triage
 from .answer import Answerer
 from .llm import Ollama
 
@@ -35,6 +36,8 @@ def main(argv=None) -> int:
     r.add_argument("answer_id")
     e = sub.add_parser("eval")
     e.add_argument("--release", required=True)
+    t = sub.add_parser("triage")
+    t.add_argument("--release", required=True)
     g = sub.add_parser("gate")
     g.add_argument("--candidate", required=True)
     g.add_argument("--champion", help="default: the release currently live, if any")
@@ -45,7 +48,14 @@ def main(argv=None) -> int:
     mlflow.set_tracking_uri(settings.mlflow_uri)
     mlflow.set_experiment("rag-answers")
 
-    if args.cmd == "pin":
+    if args.cmd == "triage":
+        golden = evaluate.load_golden()
+        result = triage.triage(golden, evaluate.load_run(args.release), triage.load_corpus(settings.snapshot), triage.load_owners())
+        md = triage.markdown(args.release, evaluate.golden_sha(golden), result)
+        (config.REPO_ROOT / "docs" / "results" / f"triage-{args.release}.md").write_text(md, encoding="utf-8")
+        print(md)
+        return 1 if result["cases"] else 0
+    elif args.cmd == "pin":
         rel = release.find(settings.releases_dir, args.release)
         o = Ollama(settings.ollama_url)
         g, e = o.digest(rel.generator_model), o.digest(rel.embed_model)
@@ -91,7 +101,8 @@ def main(argv=None) -> int:
                 champion = store.current_champion(conn)  # None: first release, held to the floors only
         g = evaluate.gate(release.find(settings.releases_dir, args.candidate),
                           release.find(settings.releases_dir, champion) if champion else None,
-                          calibration.is_calibrated())
+                          calibration.is_calibrated(),
+                          triage.bad_references(evaluate.load_golden(), triage.load_corpus(settings.snapshot)))
         md = evaluate.report_markdown(g, evaluate.load_run(args.candidate),
                                       evaluate.load_run(champion) if champion else None)
         out = config.REPO_ROOT / "docs" / "results" / evaluate.report_name(args.candidate, champion)
