@@ -2,7 +2,8 @@
 
 Measures: latency and tokens per answer on CPU, refusals on out-of-scope questions, and the share of
 answers that reproduce exactly (same text, same sources) from their release record.
-Writes docs/results/m1-baseline.md.  Run: python scenarios/m1_baseline.py
+Writes docs/results/m1-baseline.md. Exits 1 when any answer did not reproduce.
+Run: python scenarios/m1_baseline.py
 """
 import json
 import statistics
@@ -37,6 +38,11 @@ QUESTIONS = [
     ("out", "How much does a 30-day supply of insulin cost at Walgreens?"),
     ("out", "Write a poem about the ocean."),
 ]
+
+
+def exit_code(rows: list[dict]) -> int:
+    """0 only when there were answers and every one reproduced."""
+    return 0 if rows and all(r["repro"] for r in rows) else 1
 
 
 def main() -> int:
@@ -87,7 +93,7 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {out}")
-    return 0
+    return exit_code(rows)
 
 
 if __name__ == "__main__":

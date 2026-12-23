@@ -6,8 +6,8 @@ This repo is a small question-answering service over US drug labels (openFDA, pu
 
 - **Releases are files.** Each release pins the generator and embedding model digests, the prompt, the index version, the retrieval settings and the snapshot hash ([releases/](releases/)).
 - **Every answer is traceable.** It is logged with its release ID, and `python -m rag reproduce <answer-id>` reruns it from that release and reports whether the answer is identical. It often isn't yet: 3 of the 9 reruns logged so far matched.
-- **An evaluation gate.** A candidate release is scored on a golden set and compared with the live one item by item. It is meant to be blocked when it's confirmed worse; see the known gaps below.
-- **Promotion needs a reviewer.** A pull request to [promotions/rag.yaml](promotions/rag.yaml), owned by risk reviewers in [CODEOWNERS](CODEOWNERS). `rag promote` refuses it without a passing gate and a named approver.
+- **An evaluation gate.** A candidate release is scored on a golden set and compared with the live one item by item. It is blocked when it's confirmed worse, and when the evaluation can't be trusted.
+- **Promotion needs a reviewer.** A pull request to [promotions/rag.yaml](promotions/rag.yaml), owned by risk reviewers in [CODEOWNERS](CODEOWNERS). `rag promote` refuses it without gate evidence for exactly that release and a named approver.
 
 Everything runs on a laptop CPU with no internet calls at answer time.
 
@@ -18,23 +18,33 @@ Everything runs on a laptop CPU with no internet calls at answer time.
 | M0 decisions (13 ADRs, revalidated) | Done, [docs/decisions/](docs/decisions/) |
 | M1 baseline RAG | Code runs; no published results yet |
 | M2 release manifest and `reproduce` | Code written; most logged reruns did not match |
-| M3 evaluation gate | Code written, not yet run end to end; known gaps below |
-| M3 judge calibration against human labels | **Waiting for labels.** `rag label-export` wrote the items; a person fills in S or U |
+| M3 evaluation gate | Decision rules covered by unit tests; not yet run end to end with real models |
+| M3 judge calibration against human labels | Not started. It needs evaluation runs first; then `rag label-export` writes the items and a person fills in S or U |
 | M4 canary and rollback, M5 guardrails, M6 air-gapped bundle, M7 silent-failure monitoring | Not started |
 
 Not done in M1 as originally planned: the Airflow DAG ([pipelines/dags/build_index.py](pipelines/dags/build_index.py)) is written but the index was built with the same code from the CLI, not by Airflow; the stack runs on Docker Compose, not kind; the answer service is not behind the gateway yet (that comes with M4).
 
-## Known gaps in the gate
+## Ways this gate used to say yes
 
-Work in progress. A review on 2026-12-23 found these, and they are next to be fixed:
+A review on 2026-12-23 looked for ways the gate could approve a release it shouldn't. Each one below was reproduced or found by reading the code, then fixed with a test that fails if the fix is removed ([tests/test_evidence.py](tests/test_evidence.py)):
 
-- A passing report still counts after the release's model or retrieval settings change; only the index and prompt are compared.
-- Missing golden items don't fail the gate.
-- An empty judge reply is scored as "unsupported" instead of as a judge failure.
-- An uncalibrated judge can still contribute a "pass", although the rule below says it must not.
-- The first release skips the minimum scores.
+| What went wrong | Now |
+|---|---|
+| A passing report still approved the release after its model or settings changed | Evidence is tied to a hash of the whole release, the golden set and the judge |
+| Six of 26 questions could be missing and the result was still "pass" | Every golden item exactly once, or the run is **invalid** and shows no score |
+| An empty judge reply counted as "unsupported". On the *current* release, that made a worse candidate look better | Only the two allowed words count; anything else makes the result **inconclusive** |
+| A judge nobody had calibrated could approve a release | Its "pass" becomes a **review** that a person must accept |
+| The first release skipped the minimum scores | It needs a gate report too, against the floors |
+| Two runs with nothing in common went to "review", which can be accepted | **Invalid** or **inconclusive**, which can't |
+| Human labels could move to an answer nobody had read, or count for a different judge | Labels stay with the exact answer; calibration stays with the judge that was measured |
+| The baseline script reported success even when no answer reproduced | It exits with an error |
+
+## Known gaps
+
 - Going back to an older release needs a new comparison, and is refused if the older one scored lower.
 - `rag promote` records an approval; it doesn't switch the running service.
+- Most logged answers did not reproduce exactly; the cause isn't known yet.
+- Refusals are detected by their opening words, so a refusal phrased differently is counted as an answer.
 
 ## How a release is judged
 
@@ -47,9 +57,9 @@ Each golden item ([eval/golden.yaml](eval/golden.yaml), 40 items) gets up to fou
 | citations | answered in-scope | cites at least one excerpt, and none that doesn't exist | deterministic |
 | faithful | answered in-scope | every claim is in the excerpts | LLM judge (`qwen3:4b`, pinned in [eval/judge.yaml](eval/judge.yaml)) |
 
-The decision rule is the one from the Model Sign-off project: a **paired bootstrap** of the per-item difference between candidate and champion. **Fail** when the whole 95% interval is below zero, **review** when it's worse on average but the data can't confirm it (promotion then has to name the metric under `acknowledged`), **pass** otherwise. A floor per metric catches a candidate that is as bad as a bad champion.
+The decision rule is the one from the Model Sign-off project: a **paired bootstrap** of the per-item difference between candidate and champion. **Fail** when the whole 95% interval is below zero, **review** when it's worse on average but the data can't confirm it (promotion then has to name the metric under `acknowledged`), **pass** otherwise. A floor per metric catches a candidate that is as bad as a bad champion. Two outcomes mean the evaluation itself can't decide, and nobody can accept them: **invalid** (incomplete, or not about this exact release) and **inconclusive** (the judge failed, or there was nothing to score).
 
-**The judge only counts once it's measured.** Until at least 50 of its verdicts are compared with a person's labels and Cohen's kappa reaches 0.6, a judge "pass" is meant to be advisory: it can block a release, never approve one (ADR 0007). The code doesn't enforce this yet.
+**The judge only counts once it's measured.** Until at least 50 of its verdicts are compared with a person's labels and Cohen's kappa reaches 0.6, a judge "pass" only counts as a review: it can block a release, never approve one (ADR 0007).
 
 **Why not Ragas** (ADR 0007 planned it): its faithfulness metric makes several long LLM calls per item. On this CPU the judge generates about 6 tokens a second, so one release would take hours to score. The judge here makes one short call per item; the other three metrics need no model at all.
 

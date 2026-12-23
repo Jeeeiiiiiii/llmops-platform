@@ -6,8 +6,9 @@
   reproduce    <answer-id>           rerun a logged answer under the release it was served by, compare
   eval         --release r1          score the release on eval/golden.yaml (writes eval/runs/r1.jsonl)
   gate         --candidate r2 [--champion r1]
-                                     pass / review / fail vs the champion; writes docs/results/gate-*.md and .json
-  promote                            apply promotions/rag.yaml; refused without a passing gate and an approver
+                                     pass / review / fail / inconclusive / invalid vs the champion (or the floors
+                                     alone when nothing is live yet); writes docs/results/gate-*.md and .json
+  promote                            apply promotions/rag.yaml; refused without gate evidence and an approver
   label-export                       write eval/labels/judge-items.csv for a person to label (judge verdicts hidden)
   label-score                        compare the filled-in labels with the judge: Cohen's kappa
 """
@@ -36,7 +37,7 @@ def main(argv=None) -> int:
     e.add_argument("--release", required=True)
     g = sub.add_parser("gate")
     g.add_argument("--candidate", required=True)
-    g.add_argument("--champion", help="default: the release currently live")
+    g.add_argument("--champion", help="default: the release currently live, if any")
     for name in ("promote", "label-export", "label-score"):
         sub.add_parser(name)
     args = p.parse_args(argv)
@@ -87,18 +88,18 @@ def main(argv=None) -> int:
         champion = args.champion
         if champion is None:
             with store.connect(settings.pg_dsn) as conn:
-                champion = store.current_champion(conn)
-            if champion is None:
-                print("no release is live yet; pass --champion", file=sys.stderr)
-                return 2
-        g = evaluate.gate(args.candidate, champion, calibration.is_calibrated())
-        md = evaluate.report_markdown(g, evaluate.load_run(args.candidate), evaluate.load_run(champion))
-        out = config.REPO_ROOT / "docs" / "results" / f"gate-{args.candidate}-vs-{champion}"
+                champion = store.current_champion(conn)  # None: first release, held to the floors only
+        g = evaluate.gate(release.find(settings.releases_dir, args.candidate),
+                          release.find(settings.releases_dir, champion) if champion else None,
+                          calibration.is_calibrated())
+        md = evaluate.report_markdown(g, evaluate.load_run(args.candidate),
+                                      evaluate.load_run(champion) if champion else None)
+        out = config.REPO_ROOT / "docs" / "results" / evaluate.report_name(args.candidate, champion)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.with_suffix(".json").write_text(json.dumps(g, indent=2) + "\n", encoding="utf-8")
         out.with_suffix(".md").write_text(md, encoding="utf-8")
         print(md)
-        return {"pass": 0, "review": 3, "fail": 1}[g["outcome"]]
+        return {"pass": 0, "fail": 1, "review": 3, "inconclusive": 4, "invalid": 5}[g["outcome"]]
     elif args.cmd == "promote":
         from .promote import promote
         ok, message = promote(settings)

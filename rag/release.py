@@ -1,6 +1,7 @@
 """A release pins everything that decides an answer. One YAML file per release, reviewed in Git."""
 import hashlib
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
@@ -43,6 +44,14 @@ class Release:
     @property
     def prompt_sha(self) -> str:
         return hashlib.sha256(self.prompt_template.encode()).hexdigest()[:12]
+
+    @property
+    def fingerprint(self) -> str:
+        """Hash of everything that decides an answer: every setting in the file plus the prompt's text.
+        Evidence is tied to this, so a test result can't approve a release that changed afterwards."""
+        d = {k: v for k, v in asdict(self).items() if k != "path"}
+        d["prompt_text"] = self.prompt_template
+        return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
 def load(path: Path) -> Release:

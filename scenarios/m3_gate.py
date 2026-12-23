@@ -69,11 +69,13 @@ def main() -> int:
                 print(p.stderr[-2000:])
                 return 1
 
-    # r1 goes live: the first release has nothing to compare with, but still needs an approver.
+    # r1 goes first: nothing to compare with, but it must clear the floors and needs an approver.
+    p = rag("gate", "--candidate", "r1")
+    check("first release clears the floors", p.returncode in (0, 3), f"exit {p.returncode}")
     set_promotion("r1", "")
     p = rag("promote")
     check("first release refused without an approver", p.returncode != 0, p.stderr.strip())
-    set_promotion("r1", "lab-reviewer")
+    set_promotion("r1", "lab-reviewer", ["faithful"])  # the judge isn't calibrated yet, so a person accepts it
     p = rag("promote")
     check("first release promoted with an approver", p.returncode == 0, p.stdout.strip())
 
@@ -96,8 +98,8 @@ def main() -> int:
     # r2: whatever the gate decided, promotion must follow it.
     set_promotion("r2", "lab-reviewer")
     p = rag("promote")
-    if g2["outcome"] == "fail":
-        check("r2 failed the gate, so promotion is refused", p.returncode != 0, p.stderr.strip())
+    if g2["outcome"] in ("fail", "inconclusive", "invalid"):
+        check(f"r2's gate outcome is {g2['outcome']}, so promotion is refused", p.returncode != 0, p.stderr.strip())
     elif g2["outcome"] == "review":
         check("r2 needs review: refused until the reviewer acknowledges", p.returncode != 0, p.stderr.strip())
         review = [m["metric"] for m in g2["metrics"] if m["outcome"] == "review"]
@@ -107,7 +109,7 @@ def main() -> int:
     else:
         check("r2 passed the gate and was promoted", p.returncode == 0, p.stdout.strip())
     # Leave the reviewed file pointing at what is actually live when the story ends.
-    if g2["outcome"] == "fail" or p.returncode != 0:
+    if p.returncode != 0:
         set_promotion("r1", "lab-reviewer")
 
     passed = sum(ok for _, ok, _ in checks)
