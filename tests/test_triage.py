@@ -84,7 +84,6 @@ def test_rows_the_gate_would_refuse_get_no_pass_rate():
 
 def test_command_without_a_run_file_names_the_platform_engineer(tmp_path, monkeypatch, capsys):
     from rag import __main__ as cli
-    (tmp_path / "docs" / "results").mkdir(parents=True)
     monkeypatch.setattr(evaluate, "EVAL_DIR", tmp_path)
     monkeypatch.setenv("RAG_RELEASES_DIR", str(config.REPO_ROOT / "releases"))
     monkeypatch.setenv("RAG_SNAPSHOT", str(config.load().snapshot))

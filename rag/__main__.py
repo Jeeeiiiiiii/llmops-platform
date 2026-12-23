@@ -54,7 +54,9 @@ def main(argv=None) -> int:
         result = triage.triage(golden, rows, triage.load_corpus(settings.snapshot), triage.load_owners(),
                                evaluate.run_problems(rows, golden, rel))
         md = triage.markdown(args.release, evaluate.golden_sha(golden), result)
-        (config.REPO_ROOT / "docs" / "results" / f"triage-{args.release}.md").write_text(md, encoding="utf-8")
+        out = config.REPO_ROOT / "docs" / "results" / f"triage-{args.release}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
         print(md)
         return 1 if result["cases"] or result["problems"] else 0
     mlflow.set_tracking_uri(settings.mlflow_uri)
