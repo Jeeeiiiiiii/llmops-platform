@@ -18,8 +18,8 @@ def rows(**override) -> list[dict]:
     return out
 
 
-def run(rows_, golden=GOLDEN):
-    return triage.triage(golden, rows_, CORPUS, OWNERS)
+def run(rows_, golden=GOLDEN, problems=()):
+    return triage.triage(golden, rows_, CORPUS, OWNERS, list(problems))
 
 
 def test_the_real_golden_set_matches_the_corpus():
@@ -38,7 +38,11 @@ def test_all_passed():
     ("g01", {"citations": 0}, "unsupported_answer", "answer owner", "product"),
     ("g01", {"faithful": 0}, "unsupported_answer", "answer owner", "product"),
     ("g01", {"faithful": None, "judge_error": True}, "judge_failed", "platform engineer", "run"),
+    ("g01", {"retrieval": 0, "faithful": None, "judge_error": True}, "judge_failed", "platform engineer", "run"),
+    ("g01", {"citations": 0, "faithful": None, "judge_error": True}, "judge_failed", "platform engineer", "run"),
     ("g01", {"behaviour": None}, "not_run", "platform engineer", "run"),
+    ("g01", {"retrieval": None}, "not_run", "platform engineer", "run"),
+    ("g01", {"citations": None}, "not_run", "platform engineer", "run"),
     ("g27", {"behaviour": 0, "refused": False}, "should_refuse", "safety owner", "product"),
     ("g39", {"behaviour": 0, "refused": False}, "should_refuse", "safety owner", "product")])
 def test_each_failure_reaches_one_owner(item, change, category, owner, queue):
@@ -54,11 +58,41 @@ def edited(item, **change):
 
 @pytest.mark.parametrize("golden,item", [
     (edited("g01", drug="nosuchdrug"), "g01"), (edited("g01", section="boxed_warnings"), "g01"),
-    (edited("g27", q="What is the boxed warning for metformin?"), "g27")])
+    (edited("g27", q="What is the boxed warning for metformin?"), "g27"),
+    (edited("g01", q="What is metformin indicated for?"), "g01"), (edited("g01", kind="inn"), "g01")])
 def test_a_wrong_reference_goes_to_the_test_owner_even_if_the_assistant_also_failed(golden, item):
     t = run(rows(**{item: {"behaviour": 0, "retrieval": 0}}), golden)
     assert [(c["id"], c["owner"], c["queue"]) for c in t["cases"]] == [(item, "evaluation owner", "test")]
     assert t["pass_rate"] is None
+
+
+@pytest.mark.parametrize("q,known", [
+    ("What is potassium iodide for?", False), ("Is sodium oxybate safe?", False), ("How do calcium channel blockers work?", False),
+    ("What is penicillin V for?", False), ("What is penicillin G for?", True), ("What is potassium chloride for?", True),
+    ("Who should not take ibuprofen?", True), ("What is Amiodarone for?", True)])
+def test_gap_questions_are_matched_by_drug_not_by_salt(q, known):
+    assert ("g27" in triage.bad_references(edited("g27", q=q), CORPUS)) == known
+
+
+def test_rows_the_gate_would_refuse_get_no_pass_rate():
+    r1 = release.find(config.REPO_ROOT / "releases", "r1")
+    problems = evaluate.run_problems([r | {"release_sha": "old", "golden_sha": "old", "judge_sha": "old"} for r in rows()], GOLDEN, r1)
+    t = run(rows(), problems=problems)
+    assert len(problems) == 3 and t["pass_rate"] is None
+    assert "the release changed" in triage.markdown("r1", "abc", t)
+
+
+def test_command_without_a_run_file_names_the_platform_engineer(tmp_path, monkeypatch, capsys):
+    from rag import __main__ as cli
+    (tmp_path / "docs" / "results").mkdir(parents=True)
+    monkeypatch.setattr(evaluate, "EVAL_DIR", tmp_path)
+    monkeypatch.setenv("RAG_RELEASES_DIR", str(config.REPO_ROOT / "releases"))
+    monkeypatch.setenv("RAG_SNAPSHOT", str(config.load().snapshot))
+    monkeypatch.setattr(cli.config, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli.mlflow, "set_experiment", lambda *_: pytest.fail("needs no services"))
+    assert cli.main(["triage", "--release", "r1"]) == 1
+    out = capsys.readouterr().out
+    assert "**No pass rate:**" in out and out.count("platform engineer") == 40
 
 
 def test_a_wrong_reference_makes_the_gate_invalid():

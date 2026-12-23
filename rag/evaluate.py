@@ -104,6 +104,7 @@ def score_release(settings: Settings, rel: Release, log=print) -> Path:
     a.verify_pins()
     EVAL_DIR.mkdir(parents=True, exist_ok=True)
     out_path = EVAL_DIR / f"{rel.release}.jsonl"
+    out_path.unlink(missing_ok=True)          # if this run crashes, the previous one must not look like its result
     rows = []
     golden = load_golden()
     evidence = {"release_sha": rel.fingerprint, "golden_sha": golden_sha(golden), "judge_sha": judge_sha()}
@@ -283,7 +284,7 @@ def report_markdown(g: dict, cand_rows: list[dict], champ_rows: list[dict] | Non
     if g["champion"]:
         lines.append(f"- Champion: release `{g['champion_sha'][:12]}`, index `{g['champion_index']}`, prompt `{g['champion_prompt']}`")
     if g["problems"]:
-        lines += ["", "This is not a complete evaluation of these releases, so no scores are shown. Evaluate again.", ""]
+        lines += ["", "This evaluation can't be used, so no scores are shown. Correct any golden item listed here, then evaluate again.", ""]
         return "\n".join(lines + [f"- {p}" for p in g["problems"]]) + "\n"
     num = lambda x, f: "n/a" if x is None else format(x, f)
     lines += ["", "| Metric | Candidate | Champion | Paired items | Mean change | 95% interval | Outcome | Why |",

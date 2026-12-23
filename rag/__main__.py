@@ -45,17 +45,22 @@ def main(argv=None) -> int:
         sub.add_parser(name)
     args = p.parse_args(argv)
     settings = config.load()
-    mlflow.set_tracking_uri(settings.mlflow_uri)
-    mlflow.set_experiment("rag-answers")
-
-    if args.cmd == "triage":
-        golden = evaluate.load_golden()
-        result = triage.triage(golden, evaluate.load_run(args.release), triage.load_corpus(settings.snapshot), triage.load_owners())
+    if args.cmd == "triage":                   # reads files only, so it works while the services are down
+        golden, rel = evaluate.load_golden(), release.find(settings.releases_dir, args.release)
+        try:
+            rows = evaluate.load_run(args.release)
+        except FileNotFoundError:              # the runner never started or didn't finish: that needs an owner too
+            rows = []
+        result = triage.triage(golden, rows, triage.load_corpus(settings.snapshot), triage.load_owners(),
+                               evaluate.run_problems(rows, golden, rel))
         md = triage.markdown(args.release, evaluate.golden_sha(golden), result)
         (config.REPO_ROOT / "docs" / "results" / f"triage-{args.release}.md").write_text(md, encoding="utf-8")
         print(md)
-        return 1 if result["cases"] else 0
-    elif args.cmd == "pin":
+        return 1 if result["cases"] or result["problems"] else 0
+    mlflow.set_tracking_uri(settings.mlflow_uri)
+    mlflow.set_experiment("rag-answers")
+
+    if args.cmd == "pin":
         rel = release.find(settings.releases_dir, args.release)
         o = Ollama(settings.ollama_url)
         g, e = o.digest(rel.generator_model), o.digest(rel.embed_model)
